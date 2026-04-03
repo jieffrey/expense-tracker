@@ -17,11 +17,20 @@ export default function Index() {
     const [formAmount, setFormAmount] = useState("0")
     const [formDescription, setFormDescription] = useState("")
     const [formType, setFormType] = useState("out")
-    const [transaction, setTransaction] = useState<Transaction[]>([])
+    const [transactions, setTransaction] = useState<Transaction[]>([])
+    const [editTransaction, setEditTransaction] = useState<Transaction | null>(null)
+
+    const totalIn = transactions
+    .filter((t) => t.type === "in")
+    .reduce((sum, t) => sum + t.amount, 0)
+    const totalOut = transactions
+    .filter((t) => t.type === "out")
+    .reduce((sum, t) => sum + t.amount, 0)
+    const balance = totalIn - totalOut
 
     async function fetchData() {
         const { data, error } = await supabase
-        .from("transcations")
+        .from("transactions")
         .select("*")
         .order("created_at", {ascending: false})
 
@@ -36,36 +45,108 @@ export default function Index() {
         fetchData()
     },[])
 
-    async function handleAddTransaction() {
-        if (!formAmount || !formDescription) {
-            Alert.alert("Error", "Jumlah da Deskripsi harus diisi")
-            return
-        }
+async function handleAddTransaction() {
+    if (
+        !formAmount ||
+        isNaN(Number(formAmount)) ||
+        Number(formAmount) <= 0 ||
+        !formDescription
+    ) {
+        Alert.alert("Error", "Jumlah dan Deskripsi harus valid")
+        return
+    }
 
-        const {error} = await supabase.from("transactions")
-        .insert({
-            amount: parseInt(formAmount),
-            description: formDescription,
-            type: formType,
-        })
+    let error
 
-        if (error) {
-            Alert.alert("Error", "Gagal menambahkan transaksi")
-        }
+    if (editTransaction) {
+        const res = await supabase
+            .from("transactions")
+            .update({
+                amount: Number(formAmount),
+                description: formDescription,
+                type: formType,
+            })
+            .eq("id", editTransaction.id)
+
+        error = res.error
+    } else {
+        const res = await supabase
+            .from("transactions")
+            .insert({
+                amount: Number(formAmount),
+                description: formDescription,
+                type: formType,
+            })
+
+        error = res.error
+    }
+
+    if (error) {
+        Alert.alert("Error", error.message)
+        return
+    }
 
     await fetchData()
+
+    // reset semua state
     setDialogVisible(false)
+    setEditTransaction(null)
     setFormAmount("0")
     setFormDescription("")
     setFormType("out")
-    
 }
 
-    async function formatCurrency(amount: number) {
-        new Intl.NumberFormat("id-ID", {
+    function formatCurrency(amount: number) {
+        return new Intl.NumberFormat("id-ID", {
             style: "currency",
             currency: "IDR",
         }).format(amount)
+    }
+
+    async function handleDeleteTransaction(id: string) {
+        Alert.alert(
+            "Konfirmasi",
+            "Apakah Anda yakin ingin menghapus transaksi ini?",
+            [
+                {
+                    text: "Batal",
+                    style: "cancel",
+                },
+                {
+                    text: "Hapus",
+                    style: "destructive",
+                    onPress: async () => {
+                        const  { error } = await supabase
+                        .from("transactions")
+                        .delete()
+                        .eq("id", id)
+
+                        if (error) {
+                            Alert.alert("Error", "Gagal menghapus transaksi")
+                        } else {
+                            fetchData()
+                        }
+                    }
+                }
+                
+            ]
+        )
+    }
+
+    function openAddDialog() {
+    setEditTransaction(null)
+    setFormAmount("0")
+    setFormDescription("")
+    setFormType("out")
+    setDialogVisible(true)
+}
+
+    function handleEditTransaction(transaction: Transaction) {
+        setEditTransaction(transaction)
+        setFormAmount(transaction.amount.toString())
+        setFormDescription(transaction.description)
+        setFormType(transaction.type)
+        setDialogVisible(true)
     }
 
     return (
@@ -79,7 +160,7 @@ export default function Index() {
                 <Card.Content>
                     <Text variant="labelSmall">Sisa Saldo</Text>
                     <Text variant="displaySmall" style={{ color: "green" }}>
-                        Rp 1.000.000 
+                        {formatCurrency(balance)}
                     </Text>
                     <Divider style={{ marginVertical: 12 }} />
                     <View style={{ flexDirection: "row", justifyContent: "space-between" }} 
@@ -87,13 +168,13 @@ export default function Index() {
                         <View style={{alignItems: "center"}} >
                             <Text variant="labelSmall">Pemasukan</Text>
                             <Text variant="titleSmall" style={{ color: "green" }} >
-                                Rp 1.500.000
+                                {formatCurrency(totalIn)}
                             </Text>
                         </View>
                         <View style={{alignItems: "center"}} >
                             <Text variant="labelSmall">Pengeluaran</Text>
                             <Text variant="titleSmall" style={{ color: "red" }} >
-                                Rp 500.000
+                                {formatCurrency(totalOut)}
                             </Text>
                         </View>
                     </View>
@@ -103,23 +184,30 @@ export default function Index() {
             <View style={{ marginHorizontal: 16 }} >
 
                 <FlatList
-                data={transaction}
+                data={transactions}
                 keyExtractor={(item) => item.id}
                 renderItem={({item})=> (
                 <List.Item
                 title={item.description}
-                description={new Date(item.created_at).toLocaleString}
+                description={new Date(item.created_at).toLocaleString()}
                 left={(props) => 
                 <List.Icon
-                icon={"arrow-up-circle"} 
-                color="red"/>}
+                icon={
+                    item.type === "in" ? "arrow-up-circle" :
+                    "arrow-down-circle"
+                } 
+                color={item.type === "in" ? "green" : "red"}
+                />
+                }
                 right={()=> (
                     <View style={{ flexDirection: "row", alignItems: "center"}} >
-                        <Text variant="labelLarge" style={{ color: "red" }} >
+                        <Text variant="labelLarge" 
+                        style={{ color: item.type === "in" ? "green" : "red" }} >
                             {item.type === "in" ? "+" : "-"} 
-                            {item.amount}
+                            {formatCurrency(item.amount)}
                         </Text>
-                        <IconButton icon="delete-outline" onPress={()=> {}}/>
+                        <IconButton icon="pencil-outline" onPress={()=> handleEditTransaction(item)}/>
+                        <IconButton icon="delete-outline" onPress={()=> handleDeleteTransaction(item.id)}/>
                     </View>
                 )}
                 />)}
@@ -128,7 +216,9 @@ export default function Index() {
 
             <Portal>
                 <Dialog visible={dialogVisible} onDismiss={()=> {setDialogVisible(false)}}>
-                    <Dialog.Title>Tambah Transaksi</Dialog.Title>
+                    <Dialog.Title>
+                        {editTransaction ? "Edit Transaksi" : "Tambah Transaksi"}
+                    </Dialog.Title>
                     <Dialog.Content>
                         <SegmentedButtons
                         style={{ marginBottom: 16 }}
@@ -159,7 +249,9 @@ export default function Index() {
                     </Dialog.Content>
                     <Dialog.Actions>
                         <Button onPress={()=> {setDialogVisible(false)}}>Batal</Button>
-                        <Button onPress={()=> {handleAddTransaction(    )}}>Simpan</Button>
+                        <Button onPress={handleAddTransaction}>
+                            {editTransaction ? "Update" : "Simpan"}
+                        </Button>
                     </Dialog.Actions>
                 </Dialog>
             </Portal>
